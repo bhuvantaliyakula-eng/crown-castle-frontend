@@ -16,10 +16,10 @@ const DEFAULT_TERMS = [
   "material breach",
 ];
 
-const COLORS = [
-  "#FEF08A","#FED7AA","#FECACA","#BBF7D0",
-  "#BAE6FD","#DDD6FE","#FBCFE8","#E9D5FF",
-  "#FDE68A","#A7F3D0",
+const TERM_COLORS = [
+  "#FDE68A","#FCD34D","#FCA5A5","#86EFAC",
+  "#93C5FD","#C4B5FD","#F9A8D4","#6EE7B7",
+  "#FDE68A","#A5B4FC",
 ];
 
 export default function App() {
@@ -46,375 +46,394 @@ export default function App() {
     try {
       let text = "";
       if (ext === "docx" || ext === "doc") {
-        const buf = await file.arrayBuffer();
-        const result = await mammoth.extractRawText({ arrayBuffer: buf });
+        const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
         text = result.value;
-      } else {
-        alert("Please upload a PDF or Word document.");
-        return;
-      }
-      setDocText(text);
-      setFileName(file.name);
-      setMatches([]);
-      setVerdicts({});
-      setScanned(false);
-      setAnalysisComplete(false);
-    } catch (err) {
-      alert("Error reading file.");
-    }
+      } else { alert("Please upload a Word document (.docx)."); return; }
+      setDocText(text); setFileName(file.name);
+      setMatches([]); setVerdicts({}); setScanned(false); setAnalysisComplete(false);
+    } catch { alert("Error reading file."); }
   };
 
   const removeFile = () => {
     setDocText(""); setFileName(""); setMatches([]);
-    setTermCounts({}); setVerdicts({}); setScanned(false);
-    setAnalysisComplete(false);
+    setTermCounts({}); setVerdicts({}); setScanned(false); setAnalysisComplete(false);
     fileInputRef.current.value = "";
   };
 
   const addTerm = () => {
     const val = newTerm.trim();
-    if (!val) return;
-    if (terms.map(t => t.toLowerCase()).includes(val.toLowerCase())) return;
-    setTerms([...terms, val]);
-    setNewTerm("");
+    if (!val || terms.map(t => t.toLowerCase()).includes(val.toLowerCase())) return;
+    setTerms([...terms, val]); setNewTerm("");
   };
 
   const removeTerm = (i) => setTerms(terms.filter((_, idx) => idx !== i));
-
-  const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   const runScan = () => {
     if (!docText || !terms.length) return;
-    const newMatches = [];
-    const counts = {};
+    const newMatches = []; const counts = {};
     const sorted = [...terms].sort((a, b) => b.length - a.length);
     sorted.forEach(term => {
       const regex = new RegExp(escapeRegex(term), "gi");
-      let match;
-      let count = 0;
-      while ((match = regex.exec(docText)) !== null) {
+      let m; let count = 0;
+      while ((m = regex.exec(docText)) !== null) {
         count++;
-        const start = Math.max(0, match.index - 300);
-        const end = Math.min(docText.length, match.index + match[0].length + 300);
-        newMatches.push({
-          id: `match-${newMatches.length}`,
-          term,
-          context: docText.substring(start, end),
-          matchIndex: match.index,
-        });
+        const start = Math.max(0, m.index - 300);
+        const end = Math.min(docText.length, m.index + m[0].length + 300);
+        newMatches.push({ id: `match-${newMatches.length}`, term, context: docText.substring(start, end), matchIndex: m.index });
       }
       counts[term] = count;
     });
-    setMatches(newMatches);
-    setTermCounts(counts);
-    setVerdicts({});
-    setScanned(true);
-    setAnalysisComplete(false);
-    setCurrentMatch(0);
+    setMatches(newMatches); setTermCounts(counts); setVerdicts({});
+    setScanned(true); setAnalysisComplete(false); setCurrentMatch(0);
   };
 
   const sendToAgent = async () => {
     if (!matches.length || isAnalyzing) return;
-    setIsAnalyzing(true);
-    setProgress(0);
-    setAnalysisComplete(false);
+    setIsAnalyzing(true); setProgress(0); setAnalysisComplete(false);
     const newVerdicts = {};
     for (let i = 0; i < matches.length; i++) {
       const match = matches[i];
       setProgress(Math.round((i / matches.length) * 100));
-      setProgressLabel(`Analyzing clause ${i + 1} of ${matches.length}...`);
+      setProgressLabel(`Reviewing clause ${i + 1} of ${matches.length}`);
       try {
         const res = await fetch(LAMBDA_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            clause: match.context,
-            term: match.term,
-            session_id: sessionId.current,
-          }),
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clause: match.context, term: match.term, session_id: sessionId.current }),
         });
         const data = await res.json();
-        if (data.success) newVerdicts[match.id] = data.verdict;
-        else newVerdicts[match.id] = { verdict: "Flag for Review", confidence: "Low", reason: "Analysis failed.", recommendation: "Review manually." };
+        newVerdicts[match.id] = data.success ? data.verdict : { verdict: "Flag for Review", confidence: "Low", reason: "Analysis failed.", recommendation: "Review manually." };
       } catch {
-        newVerdicts[match.id] = { verdict: "Flag for Review", confidence: "Low", reason: "Could not reach the analysis server.", recommendation: "Review manually." };
+        newVerdicts[match.id] = { verdict: "Flag for Review", confidence: "Low", reason: "Could not reach analysis service.", recommendation: "Review manually." };
       }
       setVerdicts({ ...newVerdicts });
     }
-    setProgress(100);
-    setProgressLabel("Analysis complete.");
-    setIsAnalyzing(false);
-    setAnalysisComplete(true);
+    setProgress(100); setProgressLabel("Review complete");
+    setIsAnalyzing(false); setAnalysisComplete(true);
   };
 
   const exportReport = () => {
     const all = Object.values(verdicts);
     const lines = [
-      "CROWN CASTLE — AI-POWERED LEGAL DOCUMENT REVIEW REPORT",
-      "=======================================================",
-      `Generated: ${new Date().toLocaleString()}`,
+      "CROWN CASTLE — CONTRACT REVIEW REPORT",
+      "======================================",
+      `Date: ${new Date().toLocaleString()}`,
+      `Document: ${fileName}`,
       "",
-      "SUMMARY",
-      `Total matches:   ${matches.length}`,
-      `Analyzed by AI:  ${all.length}`,
-      `Clear:           ${all.filter(v => v.verdict === "Clear").length}`,
-      `Flag for Review: ${all.filter(v => v.verdict === "Flag for Review").length}`,
-      `Escalate:        ${all.filter(v => v.verdict === "Escalate to Legal").length}`,
+      "EXECUTIVE SUMMARY",
+      `Total flagged clauses: ${matches.length}`,
+      `Reviewed by AI:        ${all.length}`,
+      `Clear:                 ${all.filter(v => v.verdict === "Clear").length}`,
+      `Requires Review:       ${all.filter(v => v.verdict === "Flag for Review").length}`,
+      `Escalate to Legal:     ${all.filter(v => v.verdict === "Escalate to Legal").length}`,
       "",
-      "TERM BREAKDOWN",
-      ...terms.map(t => `  ${t}: ${termCounts[t] || 0} occurrence${termCounts[t] !== 1 ? "s" : ""}`),
-      "",
-      "AI VERDICTS",
+      "CLAUSE-BY-CLAUSE ANALYSIS",
       ...matches.map(m => {
         const v = verdicts[m.id];
-        if (!v) return `  [NOT ANALYZED] ${m.term}`;
-        return `  [${v.verdict.toUpperCase()}] ${m.term}\n    Reason: ${v.reason}\n    Action: ${v.recommendation}`;
+        if (!v) return `  [PENDING] ${m.term}`;
+        return `  [${v.verdict.toUpperCase()}] ${m.term}\n    Finding: ${v.reason}\n    Recommended Action: ${v.recommendation}`;
       }),
       "",
-      "OVERALL STATUS",
-      all.some(v => v.verdict === "Escalate to Legal") ? "ESCALATE — Requires immediate legal review."
-        : all.some(v => v.verdict === "Flag for Review") ? "FLAGGED — Requires human review before signing."
-        : all.length > 0 ? "CLEAR — All analyzed clauses appear acceptable."
-        : "NOT ANALYZED — Run AI analysis before finalizing.",
+      "OVERALL RECOMMENDATION",
+      all.some(v => v.verdict === "Escalate to Legal") ? "ESCALATE — Requires immediate review by Legal counsel before execution."
+        : all.some(v => v.verdict === "Flag for Review") ? "REVIEW REQUIRED — One or more clauses require attention before signing."
+        : all.length > 0 ? "APPROVED — All reviewed clauses appear standard and acceptable."
+        : "INCOMPLETE — AI review has not been completed.",
     ];
-    const blob = new Blob([lines.join("\n")], { type: "text/plain" });
     const a = Object.assign(document.createElement("a"), {
-      href: URL.createObjectURL(blob),
-      download: `crown_castle_review_${Date.now()}.txt`,
+      href: URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain" })),
+      download: `CrownCastle_ContractReview_${Date.now()}.txt`,
     });
-    a.click();
-    URL.revokeObjectURL(a.href);
+    a.click(); URL.revokeObjectURL(a.href);
   };
 
-  const overallVerdict = () => {
+  const ov = (() => {
     const all = Object.values(verdicts);
     if (!all.length) return null;
-    if (all.some(v => v.verdict === "Escalate to Legal")) return { label: "Escalate to Legal", cls: "escalate", icon: "⚠" };
-    if (all.some(v => v.verdict === "Flag for Review")) return { label: "Flagged for Review", cls: "flag", icon: "⚡" };
-    return { label: "Clear", cls: "clear", icon: "✓" };
-  };
+    if (all.some(v => v.verdict === "Escalate to Legal")) return { label: "Escalate to Legal Counsel", cls: "escalate", icon: "⚠", desc: "Immediate legal review required" };
+    if (all.some(v => v.verdict === "Flag for Review")) return { label: "Review Required", cls: "flag", icon: "!", desc: "Clauses require attention before signing" };
+    return { label: "Approved to Proceed", cls: "clear", icon: "✓", desc: "All reviewed clauses appear standard" };
+  })();
 
-  const ov = overallVerdict();
   const clearCount = Object.values(verdicts).filter(v => v.verdict === "Clear").length;
   const flagCount  = Object.values(verdicts).filter(v => v.verdict !== "Clear").length;
 
+  const renderHighlighted = () => {
+    if (!matches.length) return docText.split("\n").map((line, i) => <p key={i} style={{ marginBottom: "0.75rem" }}>{line || "\u00A0"}</p>);
+    const parts = []; let lastIndex = 0;
+    [...matches].sort((a, b) => a.matchIndex - b.matchIndex).forEach((m, i) => {
+      const color = TERM_COLORS[terms.indexOf(m.term) % TERM_COLORS.length];
+      const v = verdicts[m.id];
+      const underline = v ? (v.verdict === "Clear" ? "2px solid #16A34A" : v.verdict === "Escalate to Legal" ? "2px solid #DC2626" : "2px solid #D97706") : "none";
+      if (m.matchIndex > lastIndex) parts.push(<span key={`t${i}`}>{docText.substring(lastIndex, m.matchIndex)}</span>);
+      parts.push(<mark key={m.id} onClick={() => setCurrentMatch(matches.indexOf(m))} style={{ background: color, borderRadius: 2, padding: "1px 3px", fontWeight: 600, cursor: "pointer", borderBottom: underline, outline: currentMatch === matches.indexOf(m) ? "2px solid #5A6771" : "none" }}>{docText.substring(m.matchIndex, m.matchIndex + m.term.length)}</mark>);
+      lastIndex = m.matchIndex + m.term.length;
+    });
+    if (lastIndex < docText.length) parts.push(<span key="end">{docText.substring(lastIndex)}</span>);
+    return <div style={{ whiteSpace: "pre-wrap" }}>{parts}</div>;
+  };
+
   return (
-    <div style={{ fontFamily: "Inter, sans-serif", background: "#F8F6F1", minHeight: "100vh", color: "#0A1628" }}>
+    <div style={{ fontFamily: "'Helvetica Neue', Arial, sans-serif", background: "#F4F5F7", minHeight: "100vh", color: "#1A1F2E" }}>
+
+      {/* TOPBAR */}
+      <div style={{ background: "#5A6771", height: 3 }} />
+
       {/* HEADER */}
-      <header style={{ background: "#0A1628", borderBottom: "2px solid #C8973A", height: 60, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 2rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <div style={{ width: 32, height: 32, background: "#C8973A", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <svg width="18" height="18" viewBox="0 0 18 18" fill="none"><rect x="2" y="2" width="14" height="14" rx="2" stroke="white" strokeWidth="1.5"/><path d="M5 9h8M5 6h8M5 12h5" stroke="white" strokeWidth="1.5" strokeLinecap="round"/></svg>
+      <header style={{ background: "#FFFFFF", borderBottom: "1px solid #E2E4E9", padding: "0 2rem", height: 64, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          {/* Crown Castle wordmark */}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ width: 36, height: 36, background: "#5A6771", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                <path d="M3 14V8L6 10L10 5L14 10L17 8V14H3Z" fill="white" stroke="white" strokeWidth="0.5" strokeLinejoin="round"/>
+                <rect x="3" y="14" width="14" height="2.5" rx="0.5" fill="white"/>
+              </svg>
+            </div>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: "#1A1F2E", letterSpacing: "-0.01em", lineHeight: 1 }}>Crown Castle</div>
+              <div style={{ fontSize: 10, color: "#5A6771", letterSpacing: "0.06em", textTransform: "uppercase", fontWeight: 500, lineHeight: 1.2, marginTop: 2 }}>Legal Document Review</div>
+            </div>
           </div>
-          <div>
-            <div style={{ fontFamily: "Georgia, serif", fontSize: 16, color: "white", letterSpacing: "0.02em" }}>Crown Castle</div>
-            <div style={{ fontSize: 10, color: "#C8973A", letterSpacing: "0.08em", textTransform: "uppercase", fontWeight: 600 }}>Legal Document Review</div>
-          </div>
+          <div style={{ width: 1, height: 32, background: "#E2E4E9", margin: "0 4px" }} />
+          <div style={{ fontSize: 12, color: "#8B909A", fontWeight: 400 }}>Contract Redline Analysis</div>
         </div>
-        <div style={{ fontSize: 12, color: "rgba(255,255,255,0.4)", letterSpacing: "0.04em" }}>PROTOTYPE v0.2 — AI POWERED</div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {scanned && analysisComplete && (
+            <button onClick={exportReport} style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "1px solid #D1D4DB", borderRadius: 5, padding: "7px 14px", fontSize: 12, fontWeight: 500, cursor: "pointer", color: "#3D4451", fontFamily: "inherit" }}>
+              <svg width="13" height="13" viewBox="0 0 13 13" fill="none"><path d="M6.5 1v8M3.5 6l3 3 3-3M1 10.5h11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              Export Report
+            </button>
+          )}
+          <div style={{ fontSize: 11, color: "#9CA3AF", background: "#F4F5F7", border: "1px solid #E2E4E9", borderRadius: 4, padding: "4px 10px", letterSpacing: "0.04em" }}>AI-POWERED</div>
+        </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "300px 1fr 360px", minHeight: "calc(100vh - 60px)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "280px 1fr 340px", minHeight: "calc(100vh - 67px)" }}>
 
-        {/* SIDEBAR */}
-        <aside style={{ background: "white", borderRight: "1px solid #E5E7EB", padding: "1.5rem", display: "flex", flexDirection: "column", gap: "1.5rem", overflowY: "auto" }}>
+        {/* LEFT PANEL */}
+        <aside style={{ background: "#FFFFFF", borderRight: "1px solid #E2E4E9", display: "flex", flexDirection: "column", overflow: "hidden" }}>
 
-          {/* Upload */}
-          <div>
-            <div style={labelStyle}>Document</div>
+          {/* Upload section */}
+          <div style={{ padding: "1.25rem", borderBottom: "1px solid #F0F1F3" }}>
+            <div style={sectionLabel}>Document</div>
             {!fileName ? (
-              <div onClick={() => fileInputRef.current.click()} style={uploadZoneStyle}>
-                <svg width="32" height="32" viewBox="0 0 32 32" fill="none" style={{ margin: "0 auto 8px", display: "block", color: "#C8973A" }}><path d="M16 22V10M10 16l6-6 6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/><rect x="4" y="4" width="24" height="24" rx="3" stroke="currentColor" strokeWidth="1.5"/></svg>
-                <p style={{ fontSize: 12, color: "#6B7280" }}><strong style={{ color: "#0A1628" }}>Click to upload</strong> or drag and drop<br />PDF or Word document</p>
+              <div onClick={() => fileInputRef.current.click()} style={{ border: "1.5px dashed #D1D4DB", borderRadius: 6, padding: "1.25rem", textAlign: "center", cursor: "pointer", background: "#FAFBFC", transition: "all 0.15s" }}
+                onMouseEnter={e => { e.currentTarget.style.borderColor = "#5A6771"; e.currentTarget.style.background = "#F4F5F7"; }}
+                onMouseLeave={e => { e.currentTarget.style.borderColor = "#D1D4DB"; e.currentTarget.style.background = "#FAFBFC"; }}>
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" style={{ margin: "0 auto 8px", display: "block" }}>
+                  <rect x="4" y="2" width="20" height="24" rx="2" stroke="#9CA3AF" strokeWidth="1.5"/>
+                  <path d="M9 14h10M9 18h6M9 10h6" stroke="#9CA3AF" strokeWidth="1.3" strokeLinecap="round"/>
+                </svg>
+                <p style={{ fontSize: 12, color: "#6B7280", lineHeight: 1.5, margin: 0 }}><span style={{ color: "#5A6771", fontWeight: 600 }}>Click to upload</span><br />Word document (.docx)</p>
                 <input ref={fileInputRef} type="file" accept=".docx,.doc" onChange={handleFile} style={{ display: "none" }} />
               </div>
             ) : (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#F8F6F1", border: "1px solid #E5E7EB", borderRadius: 6, padding: "8px 12px", fontSize: 12, fontWeight: 500 }}>
-                <span style={{ flex: 1 }}>{fileName.length > 26 ? fileName.slice(0,23)+"..." : fileName}</span>
-                <button onClick={removeFile} style={{ background: "none", border: "none", cursor: "pointer", color: "#6B7280", fontSize: 16 }}>×</button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#F4F5F7", border: "1px solid #E2E4E9", borderRadius: 6, padding: "8px 12px" }}>
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="2" y="1" width="10" height="12" rx="1.5" stroke="#5A6771" strokeWidth="1.2"/><path d="M4 5h6M4 7h6M4 9h3" stroke="#5A6771" strokeWidth="1.2" strokeLinecap="round"/></svg>
+                <span style={{ flex: 1, fontSize: 12, fontWeight: 500, color: "#1A1F2E", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fileName}</span>
+                <button onClick={removeFile} style={{ background: "none", border: "none", cursor: "pointer", color: "#9CA3AF", fontSize: 16, padding: 0, lineHeight: 1 }}>×</button>
               </div>
             )}
           </div>
 
-          {/* Terms */}
-          <div>
-            <div style={labelStyle}>Flagged Terms</div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 220, overflowY: "auto", marginBottom: 8 }}>
+          {/* Terms section */}
+          <div style={{ padding: "1.25rem", borderBottom: "1px solid #F0F1F3", flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <div style={sectionLabel}>Redline Terms</div>
+              <span style={{ fontSize: 11, color: "#9CA3AF" }}>{terms.length} terms</span>
+            </div>
+            <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4, marginBottom: 10 }}>
               {terms.map((t, i) => (
-                <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, background: "#F8F6F1", borderRadius: 6, padding: "6px 10px", fontSize: 12 }}>
-                  <div style={{ width: 10, height: 10, borderRadius: 2, background: COLORS[i % COLORS.length], flexShrink: 0 }} />
-                  <span style={{ flex: 1, fontWeight: 500 }}>{t}</span>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: "#6B7280" }}>{termCounts[t] !== undefined ? termCounts[t] : ""}</span>
-                  <button onClick={() => removeTerm(i)} style={{ background: "none", border: "none", cursor: "pointer", color: "#6B7280", fontSize: 14 }}>×</button>
+                <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", borderRadius: 5, background: "#FAFBFC", border: "1px solid #F0F1F3" }}>
+                  <div style={{ width: 8, height: 8, borderRadius: 2, background: TERM_COLORS[i % TERM_COLORS.length], flexShrink: 0, border: "1px solid rgba(0,0,0,0.08)" }} />
+                  <span style={{ flex: 1, fontSize: 12, color: "#374151", fontWeight: 450 }}>{t}</span>
+                  {termCounts[t] > 0 && <span style={{ fontSize: 10, fontWeight: 600, color: "#5A6771", background: "#EEF0F3", borderRadius: 3, padding: "1px 5px" }}>{termCounts[t]}</span>}
+                  <button onClick={() => removeTerm(i)} style={{ background: "none", border: "none", cursor: "pointer", color: "#C4C9D4", fontSize: 14, padding: 0, lineHeight: 1 }}
+                    onMouseEnter={e => e.currentTarget.style.color = "#DC2626"}
+                    onMouseLeave={e => e.currentTarget.style.color = "#C4C9D4"}>×</button>
                 </div>
               ))}
             </div>
             <div style={{ display: "flex", gap: 6 }}>
-              <input value={newTerm} onChange={e => setNewTerm(e.target.value)} onKeyDown={e => e.key === "Enter" && addTerm()} placeholder="Add a term..." style={{ flex: 1, border: "1px solid #E5E7EB", borderRadius: 6, padding: "7px 10px", fontSize: 12, fontFamily: "Inter, sans-serif", outline: "none", background: "#F8F6F1" }} />
-              <button onClick={addTerm} style={addBtnStyle}>Add</button>
+              <input value={newTerm} onChange={e => setNewTerm(e.target.value)} onKeyDown={e => e.key === "Enter" && addTerm()} placeholder="Add term or phrase..." style={{ flex: 1, border: "1px solid #D1D4DB", borderRadius: 5, padding: "7px 10px", fontSize: 12, fontFamily: "inherit", outline: "none", background: "#FAFBFC", color: "#1A1F2E" }}
+                onFocus={e => e.target.style.borderColor = "#5A6771"}
+                onBlur={e => e.target.style.borderColor = "#D1D4DB"} />
+              <button onClick={addTerm} style={{ background: "#5A6771", color: "white", border: "none", borderRadius: 5, padding: "7px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "inherit" }}>Add</button>
             </div>
           </div>
 
-          {/* Summary */}
+          {/* Stats */}
           {scanned && (
-            <div>
-              <div style={labelStyle}>Results</div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                {[["Matches", matches.length, "#0A1628"], ["Terms Found", Object.values(termCounts).filter(c=>c>0).length, "#0A1628"], ["Clear", clearCount, "#059669"], ["Flagged", flagCount, "#DC2626"]].map(([lbl, num, color]) => (
-                  <div key={lbl} style={{ background: "#F8F6F1", borderRadius: 6, padding: "10px 12px", border: "1px solid #E5E7EB" }}>
-                    <div style={{ fontSize: 20, fontWeight: 600, color, lineHeight: 1, marginBottom: 2 }}>{num}</div>
-                    <div style={{ fontSize: 10, color: "#6B7280", textTransform: "uppercase", letterSpacing: "0.06em", fontWeight: 500 }}>{lbl}</div>
+            <div style={{ padding: "1.25rem", borderBottom: "1px solid #F0F1F3" }}>
+              <div style={sectionLabel}>Analysis Results</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                {[["Matches", matches.length, "#1A1F2E"], ["Terms Hit", Object.values(termCounts).filter(c=>c>0).length, "#1A1F2E"], ["Approved", clearCount, "#16A34A"], ["Flagged", flagCount, "#DC2626"]].map(([l,n,c]) => (
+                  <div key={l} style={{ background: "#FAFBFC", border: "1px solid #F0F1F3", borderRadius: 5, padding: "10px 12px" }}>
+                    <div style={{ fontSize: 18, fontWeight: 700, color: c, lineHeight: 1, marginBottom: 2 }}>{n}</div>
+                    <div style={{ fontSize: 10, color: "#9CA3AF", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 500 }}>{l}</div>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          <button onClick={runScan} disabled={!docText || !terms.length} style={scanBtnStyle(!docText || !terms.length)}>Scan Document</button>
+          {/* Scan button */}
+          <div style={{ padding: "1.25rem" }}>
+            <button onClick={runScan} disabled={!docText || !terms.length} style={{ width: "100%", background: !docText || !terms.length ? "#F0F1F3" : "#5A6771", color: !docText || !terms.length ? "#9CA3AF" : "white", border: "none", borderRadius: 6, padding: "11px", fontSize: 13, fontWeight: 600, cursor: !docText || !terms.length ? "not-allowed" : "pointer", fontFamily: "inherit", letterSpacing: "0.01em" }}>
+              Scan Document
+            </button>
+          </div>
         </aside>
 
-        {/* MAIN */}
-        <main style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        {/* MAIN DOCUMENT VIEWER */}
+        <main style={{ display: "flex", flexDirection: "column", overflow: "hidden", background: "#F4F5F7" }}>
+
+          {/* Toolbar */}
           {scanned && (
-            <div style={{ background: "white", borderBottom: "1px solid #E5E7EB", padding: "10px 1.5rem", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <span style={{ fontSize: 12, color: "#6B7280", fontWeight: 500 }}>Navigate:</span>
-              <button onClick={() => setCurrentMatch(m => Math.max(0, m-1))} style={navBtnStyle}>↑ Prev</button>
-              <button onClick={() => setCurrentMatch(m => Math.min(matches.length-1, m+1))} style={navBtnStyle}>Next ↓</button>
-              <span style={{ fontSize: 12, fontWeight: 600, padding: "5px 10px", background: "#F5E6C8", borderRadius: 6, border: "1px solid #C8973A" }}>{matches.length > 0 ? `${currentMatch+1} of ${matches.length}` : "0 matches"}</span>
-              <button onClick={exportReport} style={{ marginLeft: "auto", background: "#F8F6F1", color: "#0A1628", border: "1px solid #E5E7EB", borderRadius: 6, padding: "6px 14px", fontSize: 12, fontWeight: 500, cursor: "pointer" }}>Export Report</button>
+            <div style={{ background: "#FFFFFF", borderBottom: "1px solid #E2E4E9", padding: "10px 1.5rem", display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 11, color: "#9CA3AF", fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.05em" }}>Navigate</span>
+              {[["↑", () => setCurrentMatch(m => Math.max(0, m-1))], ["↓", () => setCurrentMatch(m => Math.min(matches.length-1, m+1))]].map(([label, fn]) => (
+                <button key={label} onClick={fn} style={{ background: "#FAFBFC", border: "1px solid #E2E4E9", borderRadius: 4, padding: "4px 10px", fontSize: 12, cursor: "pointer", fontFamily: "inherit", color: "#374151" }}>{label}</button>
+              ))}
+              <span style={{ fontSize: 12, fontWeight: 600, color: "#5A6771", background: "#EEF0F3", padding: "4px 10px", borderRadius: 4 }}>
+                {matches.length > 0 ? `${currentMatch + 1} / ${matches.length}` : "0 matches"}
+              </span>
             </div>
           )}
 
-          <div style={{ flex: 1, overflowY: "auto", padding: "2rem 2.5rem", background: "#F8F6F1" }}>
+          <div style={{ flex: 1, overflowY: "auto", padding: "2rem" }}>
             {!docText ? (
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", gap: 12, color: "#6B7280", textAlign: "center" }}>
-                <svg width="52" height="52" viewBox="0 0 52 52" fill="none"><rect x="8" y="4" width="36" height="44" rx="3" stroke="#E5E7EB" strokeWidth="2"/><path d="M16 16h20M16 22h20M16 28h12" stroke="#E5E7EB" strokeWidth="2" strokeLinecap="round"/></svg>
-                <h3 style={{ fontSize: 15, color: "#0A1628", fontWeight: 500 }}>No document loaded</h3>
-                <p style={{ fontSize: 13, maxWidth: 280, lineHeight: 1.6 }}>Upload a Word document, add the terms to flag, then click Scan Document.</p>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", gap: 16, color: "#9CA3AF", textAlign: "center" }}>
+                <div style={{ width: 64, height: 64, background: "#E2E4E9", borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect x="5" y="3" width="22" height="26" rx="2" stroke="#9CA3AF" strokeWidth="1.5"/><path d="M10 12h12M10 17h12M10 22h7" stroke="#9CA3AF" strokeWidth="1.5" strokeLinecap="round"/></svg>
+                </div>
+                <div>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: "#374151", marginBottom: 4 }}>No document loaded</div>
+                  <div style={{ fontSize: 13, maxWidth: 260, lineHeight: 1.6 }}>Upload a contract, configure your redline terms, and run the scan.</div>
+                </div>
               </div>
             ) : (
-              <div style={{ background: "white", border: "1px solid #E5E7EB", borderRadius: 6, padding: "2.5rem", maxWidth: 780, margin: "0 auto", boxShadow: "0 1px 4px rgba(0,0,0,0.05)", lineHeight: 1.8, fontSize: 14 }}>
+              <div style={{ background: "#FFFFFF", border: "1px solid #E2E4E9", borderRadius: 8, padding: "2.5rem 3rem", maxWidth: 820, margin: "0 auto", boxShadow: "0 1px 3px rgba(0,0,0,0.06)", lineHeight: 1.85, fontSize: 14, color: "#1A1F2E", fontFamily: "Georgia, serif" }}>
                 {renderHighlighted()}
               </div>
             )}
           </div>
         </main>
 
-        {/* AI PANEL */}
-        <aside style={{ background: "white", borderLeft: "1px solid #E5E7EB", display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          <div style={{ background: "#0A1628", padding: "1rem 1.25rem" }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: "white", marginBottom: 2 }}>AI Contract Analysis</div>
-            <div style={{ fontSize: 11, color: "#C8973A" }}>Powered by Lyzr Studio</div>
+        {/* RIGHT AI PANEL */}
+        <aside style={{ background: "#FFFFFF", borderLeft: "1px solid #E2E4E9", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+
+          {/* Panel header */}
+          <div style={{ padding: "1rem 1.25rem", borderBottom: "1px solid #F0F1F3" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 2 }}>
+              <div style={{ width: 6, height: 6, borderRadius: "50%", background: "#6B2D8B" }} />
+              <div style={{ fontSize: 12, fontWeight: 700, color: "#1A1F2E", letterSpacing: "0.02em", textTransform: "uppercase" }}>AI Legal Review</div>
+            </div>
+            <div style={{ fontSize: 11, color: "#9CA3AF" }}>Powered by Lyzr Studio</div>
           </div>
 
-          {/* Send Button */}
-          <div style={{ padding: "1rem 1.25rem", borderBottom: "1px solid #E5E7EB", background: "#F8F6F1" }}>
-            <button onClick={sendToAgent} disabled={!scanned || !matches.length || isAnalyzing} style={sendBtnStyle(!scanned || !matches.length || isAnalyzing, isAnalyzing)}>
+          {/* Send button */}
+          <div style={{ padding: "1rem 1.25rem", borderBottom: "1px solid #F0F1F3", background: "#FAFBFC" }}>
+            <button onClick={sendToAgent} disabled={!scanned || !matches.length || isAnalyzing}
+              style={{ width: "100%", background: !scanned || !matches.length ? "#F0F1F3" : isAnalyzing ? "#4A5568" : "#6B2D8B", color: !scanned || !matches.length ? "#9CA3AF" : "white", border: "none", borderRadius: 6, padding: "12px", fontSize: 13, fontWeight: 600, cursor: !scanned || !matches.length || isAnalyzing ? "not-allowed" : "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, letterSpacing: "0.01em" }}>
               {isAnalyzing ? (
-                <><span style={spinnerStyle} />Analyzing {matches.length} clauses...</>
+                <><span style={{ width: 12, height: 12, border: "2px solid rgba(255,255,255,0.3)", borderTop: "2px solid white", borderRadius: "50%", display: "inline-block", animation: "spin 0.8s linear infinite" }} />Reviewing clauses...</>
               ) : (
-                <><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 8h12M9 4l5 4-5 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg> Send to Agent for Analysis</>
+                <><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M1 7h12M8 3l5 4-5 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>Submit for AI Review</>
               )}
             </button>
-            <div style={{ fontSize: 11, color: "#6B7280", marginTop: 6, textAlign: "center", lineHeight: 1.4 }}>
-              {!scanned ? "Scan a document first." : isAnalyzing ? progressLabel : analysisComplete ? `Analysis complete. ${matches.length} clauses reviewed.` : `${matches.length} clause${matches.length !== 1 ? "s" : ""} ready for AI analysis.`}
-            </div>
-            {(isAnalyzing || analysisComplete) && (
-              <div style={{ marginTop: 8 }}>
-                <div style={{ height: 4, background: "#E5E7EB", borderRadius: 2, overflow: "hidden" }}>
-                  <div style={{ height: 4, background: "#C8973A", borderRadius: 2, width: `${progress}%`, transition: "width 0.3s" }} />
+
+            {(isAnalyzing || analysisComplete || scanned) && (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span style={{ fontSize: 11, color: "#6B7280" }}>{isAnalyzing ? progressLabel : analysisComplete ? "Review complete" : scanned ? `${matches.length} clause${matches.length !== 1 ? "s" : ""} ready` : ""}</span>
+                  {isAnalyzing && <span style={{ fontSize: 11, color: "#6B2D8B", fontWeight: 600 }}>{progress}%</span>}
+                </div>
+                <div style={{ height: 3, background: "#F0F1F3", borderRadius: 2, overflow: "hidden" }}>
+                  <div style={{ height: 3, background: analysisComplete ? "#16A34A" : "#6B2D8B", borderRadius: 2, width: `${progress}%`, transition: "width 0.3s" }} />
                 </div>
               </div>
             )}
           </div>
 
           {/* Results */}
-          <div style={{ flex: 1, overflowY: "auto", padding: "1rem", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ flex: 1, overflowY: "auto", padding: "1rem" }}>
             {!scanned ? (
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flex: 1, gap: 8, color: "#6B7280", padding: "2rem 1rem", textAlign: "center" }}>
-                <svg width="40" height="40" viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="16" stroke="#E5E7EB" strokeWidth="2"/><path d="M14 20h12M20 14v12" stroke="#E5E7EB" strokeWidth="2" strokeLinecap="round"/></svg>
-                <p style={{ fontSize: 12, lineHeight: 1.6, maxWidth: 230 }}>Once you scan a document, click "Send to Agent for Analysis" to have the AI review every flagged clause at once.</p>
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", gap: 10, color: "#9CA3AF", padding: "2rem 1rem", textAlign: "center" }}>
+                <div style={{ width: 48, height: 48, background: "#F4F5F7", borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#D1D4DB" strokeWidth="1.5"/><path d="M12 8v5l3 3" stroke="#D1D4DB" strokeWidth="1.5" strokeLinecap="round"/></svg>
+                </div>
+                <div style={{ fontSize: 12, lineHeight: 1.6, maxWidth: 220 }}>Scan a document then click Submit for AI Review to analyze all flagged clauses.</div>
               </div>
             ) : (
-              <>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+
+                {/* Overall verdict */}
                 {ov && (
-                  <div style={{ border: "1.5px solid #E5E7EB", borderRadius: 6, padding: 12, background: "#F8F6F1" }}>
-                    <div style={{ fontSize: 10, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.1em", color: "#6B7280", marginBottom: 8 }}>Overall Document Verdict</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, padding: "8px 12px", borderRadius: 6, textAlign: "center", ...verdictBg(ov.cls) }}>{ov.icon} {ov.label}</div>
+                  <div style={{ border: `1.5px solid ${ov.cls === "clear" ? "#BBF7D0" : ov.cls === "escalate" ? "#FECACA" : "#FDE68A"}`, borderRadius: 8, padding: "12px 14px", background: ov.cls === "clear" ? "#F0FDF4" : ov.cls === "escalate" ? "#FEF2F2" : "#FFFBEB", marginBottom: 4 }}>
+                    <div style={{ fontSize: 10, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "#9CA3AF", marginBottom: 6 }}>Overall Verdict</div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      <div style={{ width: 28, height: 28, borderRadius: 6, background: ov.cls === "clear" ? "#16A34A" : ov.cls === "escalate" ? "#DC2626" : "#D97706", display: "flex", alignItems: "center", justifyContent: "center", color: "white", fontSize: 14, fontWeight: 700, flexShrink: 0 }}>{ov.icon}</div>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: ov.cls === "clear" ? "#15803D" : ov.cls === "escalate" ? "#B91C1C" : "#B45309" }}>{ov.label}</div>
+                        <div style={{ fontSize: 11, color: "#6B7280", marginTop: 1 }}>{ov.desc}</div>
+                      </div>
+                    </div>
                   </div>
                 )}
+
+                {/* Clause cards */}
                 {matches.map((m, i) => {
                   const v = verdicts[m.id];
-                  const termIdx = terms.indexOf(m.term);
-                  const color = COLORS[termIdx % COLORS.length] || "#FEF08A";
+                  const color = TERM_COLORS[terms.indexOf(m.term) % TERM_COLORS.length];
                   const cls = v ? (v.verdict === "Clear" ? "clear" : v.verdict === "Escalate to Legal" ? "escalate" : "flag") : null;
                   return (
-                    <div key={m.id} style={{ border: "1px solid #E5E7EB", borderRadius: 6, overflow: "hidden" }}>
-                      <div style={{ padding: "8px 12px", display: "flex", alignItems: "center", gap: 8, background: "#F8F6F1", borderBottom: "1px solid #E5E7EB", cursor: "pointer" }} onClick={() => setCurrentMatch(i)}>
-                        <div style={{ width: 8, height: 8, borderRadius: 2, background: color, flexShrink: 0 }} />
-                        <span style={{ fontSize: 12, fontWeight: 600, flex: 1 }}>{m.term}</span>
-                        <span style={{ fontSize: 10, color: "#6B7280" }}>#{i+1}</span>
+                    <div key={m.id} style={{ border: "1px solid #E2E4E9", borderRadius: 7, overflow: "hidden", background: "#FAFBFC" }}>
+                      <div onClick={() => setCurrentMatch(i)} style={{ padding: "8px 12px", display: "flex", alignItems: "center", gap: 8, cursor: "pointer", borderBottom: "1px solid #F0F1F3", background: "#FFFFFF" }}
+                        onMouseEnter={e => e.currentTarget.style.background = "#F4F5F7"}
+                        onMouseLeave={e => e.currentTarget.style.background = "#FFFFFF"}>
+                        <div style={{ width: 8, height: 8, borderRadius: 2, background: color, flexShrink: 0, border: "1px solid rgba(0,0,0,0.08)" }} />
+                        <span style={{ fontSize: 12, fontWeight: 600, flex: 1, color: "#1A1F2E" }}>{m.term}</span>
+                        <span style={{ fontSize: 10, color: "#9CA3AF", background: "#F0F1F3", padding: "1px 5px", borderRadius: 3 }}>#{i+1}</span>
                       </div>
                       <div style={{ padding: "10px 12px" }}>
                         {!v ? (
                           isAnalyzing ? (
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 8, background: "#F8F6F1", borderRadius: 6 }}>
-                              <span style={spinnerStyle} />
-                              <span style={{ fontSize: 12, color: "#6B7280" }}>Analyzing...</span>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <span style={{ width: 12, height: 12, border: "2px solid #D1D4DB", borderTop: "2px solid #6B2D8B", borderRadius: "50%", display: "inline-block", animation: "spin 0.8s linear infinite", flexShrink: 0 }} />
+                              <span style={{ fontSize: 11, color: "#9CA3AF" }}>Analyzing...</span>
                             </div>
                           ) : (
-                            <div style={{ fontSize: 11, color: "#9CA3AF", fontStyle: "italic" }}>Not yet analyzed</div>
+                            <span style={{ fontSize: 11, color: "#C4C9D4", fontStyle: "italic" }}>Pending review</span>
                           )
                         ) : (
-                          <div style={{ display: "flex", alignItems: "flex-start", gap: 8, padding: "8px 10px", borderRadius: 6, ...verdictBg(cls) }}>
-                            <span style={{ fontSize: 15, flexShrink: 0, marginTop: 1 }}>{cls === "clear" ? "✓" : cls === "escalate" ? "⚠" : "⚡"}</span>
-                            <div>
-                              <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 3, ...verdictColor(cls) }}>{v.verdict}</div>
-                              <div style={{ fontSize: 11, lineHeight: 1.5, color: "#0A1628", marginBottom: 3 }}>{v.reason}</div>
-                              <div style={{ fontSize: 10, color: "#6B7280", fontStyle: "italic", lineHeight: 1.4 }}>{v.recommendation}</div>
-                              <div style={{ fontSize: 10, color: "#6B7280", marginTop: 3 }}>Confidence: {v.confidence}</div>
-                            </div>
+                          <div style={{ background: cls === "clear" ? "#F0FDF4" : cls === "escalate" ? "#FEF2F2" : "#FFFBEB", borderRadius: 6, padding: "8px 10px", borderLeft: `3px solid ${cls === "clear" ? "#16A34A" : cls === "escalate" ? "#DC2626" : "#D97706"}` }}>
+                            <div style={{ fontSize: 10, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", color: cls === "clear" ? "#15803D" : cls === "escalate" ? "#B91C1C" : "#B45309", marginBottom: 4 }}>{v.verdict}</div>
+                            <div style={{ fontSize: 11, lineHeight: 1.5, color: "#374151", marginBottom: 4 }}>{v.reason}</div>
+                            <div style={{ fontSize: 10, color: "#6B7280", fontStyle: "italic", lineHeight: 1.4 }}>{v.recommendation}</div>
+                            <div style={{ fontSize: 10, color: "#9CA3AF", marginTop: 4 }}>Confidence: {v.confidence}</div>
                           </div>
                         )}
                       </div>
                     </div>
                   );
                 })}
-              </>
+              </div>
             )}
           </div>
         </aside>
       </div>
+
+      <style>{`
+        @keyframes spin { to { transform: rotate(360deg); } }
+        * { box-sizing: border-box; }
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #D1D4DB; border-radius: 3px; }
+      `}</style>
     </div>
   );
-
-  function renderHighlighted() {
-    if (!matches.length) {
-      return docText.split("\n").map((line, i) => <p key={i}>{line}</p>);
-    }
-    const parts = [];
-    let lastIndex = 0;
-    const sorted = [...matches].sort((a, b) => a.matchIndex - b.matchIndex);
-    sorted.forEach((m, i) => {
-      const termIdx = terms.indexOf(m.term);
-      const color = COLORS[termIdx % COLORS.length];
-      const v = verdicts[m.id];
-      const border = v ? (v.verdict === "Clear" ? "2px solid #059669" : v.verdict === "Escalate to Legal" ? "2px solid #DC2626" : "2px solid #D97706") : "none";
-      if (m.matchIndex > lastIndex) parts.push(<span key={`t-${i}`}>{docText.substring(lastIndex, m.matchIndex)}</span>);
-      parts.push(<mark key={m.id} onClick={() => setCurrentMatch(matches.indexOf(m))} style={{ background: color, borderRadius: 2, padding: "1px 2px", fontWeight: 600, cursor: "pointer", borderBottom: border }}>{docText.substring(m.matchIndex, m.matchIndex + m.term.length)}</mark>);
-      lastIndex = m.matchIndex + m.term.length;
-    });
-    if (lastIndex < docText.length) parts.push(<span key="end">{docText.substring(lastIndex)}</span>);
-    return <div style={{ whiteSpace: "pre-wrap" }}>{parts}</div>;
-  }
 }
 
-const labelStyle = { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: "#6B7280", marginBottom: 8 };
-const uploadZoneStyle = { border: "1.5px dashed #E5E7EB", borderRadius: 6, padding: "1.25rem", textAlign: "center", cursor: "pointer", background: "#F8F6F1" };
-const addBtnStyle = { background: "#0A1628", color: "white", border: "none", borderRadius: 6, padding: "7px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "Inter, sans-serif" };
-const scanBtnStyle = (disabled) => ({ width: "100%", background: disabled ? "#E5E7EB" : "#C8973A", color: disabled ? "#9CA3AF" : "#0A1628", border: "none", borderRadius: 6, padding: 11, fontSize: 13, fontWeight: 600, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "Inter, sans-serif" });
-const navBtnStyle = { background: "#F8F6F1", border: "1px solid #E5E7EB", borderRadius: 6, padding: "5px 10px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "Inter, sans-serif", color: "#0A1628" };
-const sendBtnStyle = (disabled, analyzing) => ({ width: "100%", background: disabled ? "#E5E7EB" : analyzing ? "#2a4a7a" : "#0A1628", color: disabled ? "#9CA3AF" : "white", border: "none", borderRadius: 6, padding: 13, fontSize: 13, fontWeight: 600, cursor: disabled ? "not-allowed" : "pointer", fontFamily: "Inter, sans-serif", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 });
-const spinnerStyle = { width: 14, height: 14, border: "2px solid rgba(255,255,255,0.3)", borderTop: "2px solid white", borderRadius: "50%", display: "inline-block", animation: "spin 0.8s linear infinite" };
-const verdictBg = (cls) => ({ background: cls === "clear" ? "#D1FAE5" : cls === "escalate" ? "#FEE2E2" : "#FEF3C7" });
-const verdictColor = (cls) => ({ color: cls === "clear" ? "#065F46" : cls === "escalate" ? "#991B1B" : "#92400E" });
+const sectionLabel = { fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "#9CA3AF", marginBottom: 10 };
