@@ -38,6 +38,7 @@ export default function App() {
   const [analysisComplete, setAnalysisComplete] = useState(false);
   const fileInputRef = useRef();
   const sessionId = useRef("cc-" + Date.now());
+  const stopRef = useRef(false);
 
   const handleFile = async (e) => {
     const file = e.target.files[0];
@@ -90,9 +91,10 @@ export default function App() {
 
   const sendToAgent = async () => {
     if (!matches.length || isAnalyzing) return;
-    setIsAnalyzing(true); setProgress(0); setAnalysisComplete(false);
+    setIsAnalyzing(true); setProgress(0); setAnalysisComplete(false); stopRef.current = false;
     const newVerdicts = {};
     for (let i = 0; i < matches.length; i++) {
+      if (stopRef.current) break;
       const match = matches[i];
       setProgress(Math.round((i / matches.length) * 100));
       setProgressLabel(`Reviewing clause ${i + 1} of ${matches.length}`);
@@ -108,8 +110,10 @@ export default function App() {
       }
       setVerdicts({ ...newVerdicts });
     }
-    setProgress(100); setProgressLabel("Review complete");
-    setIsAnalyzing(false); setAnalysisComplete(true);
+    setProgress(stopRef.current ? progress : 100);
+    setProgressLabel(stopRef.current ? "Review stopped" : "Review complete");
+    setIsAnalyzing(false);
+    if (!stopRef.current) setAnalysisComplete(true);
   };
 
   const exportReport = () => {
@@ -209,7 +213,7 @@ export default function App() {
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "280px 1fr 340px", minHeight: "calc(100vh - 67px)" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "280px 1fr 340px", minHeight: "calc(100vh - 67px)", minWidth: 900, overflowX: "auto" }}>
 
         {/* LEFT PANEL */}
         <aside style={{ background: "#FFFFFF", borderRight: "1px solid #E2E4E9", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -343,6 +347,12 @@ export default function App() {
                 <><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M1 7h12M8 3l5 4-5 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>Submit for AI Review</>
               )}
             </button>
+
+            {isAnalyzing && (
+              <button onClick={() => { stopRef.current = true; }} style={{ width: "100%", background: "transparent", border: "1px solid #DC2626", borderRadius: 6, padding: "8px", fontSize: 12, fontWeight: 500, cursor: "pointer", fontFamily: "inherit", color: "#DC2626", marginTop: 6 }}>
+                Stop Review
+              </button>
+            )}
 
             {(isAnalyzing || analysisComplete || scanned) && (
               <div style={{ marginTop: 10 }}>
