@@ -230,7 +230,7 @@ export default function App() {
 
   // ── Render ─────────────────────────────────────────────────────
   return (
-    <div style={{ fontFamily: "'Helvetica Neue', Arial, sans-serif", background: "#F4F5F7", minHeight: "100vh", color: "#1A1F2E", display: "flex", flexDirection: "column" }}>
+    <div style={{ fontFamily: "'Helvetica Neue', Arial, sans-serif", background: "#F4F5F7", height: "100vh", color: "#1A1F2E", display: "flex", flexDirection: "column", overflow: "hidden" }}>
 
       {/* ACCENT BAR */}
       <div style={{ background: "#5A6771", height: 3, flexShrink: 0 }} />
